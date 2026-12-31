@@ -5,7 +5,7 @@ Jeu de soirée multijoueur en français, pensé pour Safari sur iPhone. Applicat
 ## Publication
 
 1. Publier le contenu de `database.rules.json` dans Firebase Console > Realtime Database > Règles. Ne pas utiliser les règles en mode test.
-2. GitHub > Settings > Pages > Build and deployment : choisir **Deploy from a branch**, branche `main`, dossier `/ (root)`, puis **Save**. Le déploiement est aussi configuré par le workflow GitHub Actions inclus.
+2. GitHub > Settings > Pages > Build and deployment : choisir **Deploy from a branch**, branche `main`, dossier `/ (root)`, puis **Save**.
 3. Dans Firebase Console, vérifier que l’authentification anonyme reste activée.
 4. Ouvrir `https://abdellahkarim.github.io/new-year-party-2027/` après la fin du déploiement Pages.
 
