@@ -1,8 +1,12 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {getAuth,signInAnonymously,setPersistence,browserLocalPersistence} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
-import {getDatabase,ref,get,set,remove,onValue,onDisconnect,runTransaction} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js';
+import {getDatabase,ref,get,set,update,remove,onValue,onDisconnect,runTransaction} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js';
 import {MAJORITY,SWITCH} from './questions.js';
 import {list,roster,newRound,nextAuthor,addConstraint,voteResult,makeId} from './engine.js';
+import {MODES as V2_MODE_CARDS} from './party-v2-content.js';
+import {isV2} from './party-v2-engine.js';
+import {createV2Controller} from './party-v2-bridge.js';
+import {renderV2,renderModeCards,blankDraft,buildInput} from './party-v2-ui.js';
 
 const config={
   apiKey:'AIzaSyDAAkDtRl06eedUQkeJUPG_7lMmv8bvink',
@@ -24,10 +28,16 @@ const makeRoomCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'
 let uid='',code='',room=null,info=null,requests={},presence={},ownVote=null,ownConstraint=null;
 let online=false,offset=0,unsubs=[],phaseUnsubs=[],phaseKey='',busy=false,hostBusy=false,pending=false,toastId,watching=false,requestSent=false;
 let draft={choice:'',guess:'',constraint:''},lobbyMode='majority',lobbyTotal=10,lobbyTheme='Tous';
+let v2Input=null,v2Card=null,v2Draft=blankDraft(),v2Consents={},v2OwnOff=()=>{},v2Level='fun';
 const entryForm={name:storage.get('partyName')||'',avatar:storage.get('partyAvatar')||AVATARS[0],capacity:9,code:cleanCode(new URLSearchParams(location.search).get('room'))};
 const now=()=>Date.now()+offset;
 const base=()=>`rooms/${code}`;
 const r=path=>ref(db,`${base()}${path?'/'+path:''}`);
+const v2=createV2Controller({
+  r,get,set,update,runTransaction,onValue,
+  getRoom:()=>room,getUid:()=>uid,now,isOnline:()=>online,
+  onError:error=>console.warn('V2 Firebase',error)
+});
 const isHost=()=>room?.info?.host===uid;
 const isMember=()=>Boolean(room?.players?.[uid]);
 const playerName=id=>room?.players?.[id]?.name||'Joueur';
@@ -51,6 +61,7 @@ function setHeader(){
   connection.style.color=online?'#81e3a7':'#ffb2a8';
 }
 function stopWatching(){
+  v2OwnOff();v2OwnOff=()=>{};
   unsubs.forEach(unsubscribe=>unsubscribe());phaseUnsubs.forEach(unsubscribe=>unsubscribe());
   unsubs=[];phaseUnsubs=[];phaseKey='';watching=false;
 }
@@ -69,8 +80,17 @@ function updateURL(){
 function observePhase(){
   const state=room?.state,key=state?.phaseId||'';
   if(key===phaseKey)return;
+  v2OwnOff();v2OwnOff=()=>{};
   phaseUnsubs.forEach(unsubscribe=>unsubscribe());phaseUnsubs=[];phaseKey=key;resetDraft();
+  v2Input=null;v2Card=null;v2Draft=blankDraft();
   if(!key)return;
+  if(isV2(state.mode)&&state.phase==='extra'){
+    const phaseId=state.phaseId;
+    v2OwnOff=v2.watchOwn(state,
+      value=>{if(room?.state.phaseId===phaseId){v2Input=value;render()}},
+      value=>{if(room?.state.phaseId===phaseId){v2Card=value;render()}});
+    return;
+  }
   if(state.phase==='vote')watch(r(`votes/${key}/${uid}`),vote=>{ownVote=vote;render()},phaseUnsubs);
   if(state.phase==='constraint'&&state.author===uid)
     watch(r(`constraints/${key}/${uid}`),value=>{ownConstraint=value;render()},phaseUnsubs);
@@ -93,6 +113,11 @@ function watchRoom(){
     if(first){
       watch(r('presence'),value=>{presence=value||{};render()});
       if(isHost())watch(r('requests'),value=>{requests=value||{};hostTick()});
+      unsubs.push(v2.watchConsent(value=>{
+        v2Consents=value;
+        if(!roster(room).every(id=>v2Consents[id]===true))v2Level='fun';
+        render();
+      }));
       presenceOn();
     }
     render();
@@ -100,7 +125,7 @@ function watchRoom(){
 }
 async function connectRoom(joinCode,resume=false){
   if(!/^[A-Z0-9]{8}$/.test(joinCode))throw Error('Le code doit contenir 8 caractères.');
-  stopWatching();code=joinCode;room=null;info=null;requests={};presence={};pending=false;requestSent=false;resetDraft();updateURL();
+  stopWatching();code=joinCode;room=null;info=null;requests={};presence={};v2Consents={};v2Level='fun';pending=false;requestSent=false;resetDraft();updateURL();
   const infoSnap=await get(r('public/info'));info=infoSnap.val();
   if(!info){code='';updateURL();throw Error('Ce salon est introuvable.')}
   try{
@@ -162,7 +187,7 @@ function leaveLocal(clear=true){
     remove(ref(db,`rooms/${previous}/presence/${uid}`)).catch(reportError);
     if(wasPending)remove(ref(db,`rooms/${previous}/requests/${uid}`)).catch(reportError);
   }
-  code='';room=null;info=null;pending=false;requests={};presence={};ownVote=null;ownConstraint=null;
+  code='';room=null;info=null;pending=false;requests={};presence={};v2Consents={};v2Level='fun';ownVote=null;ownConstraint=null;
   if(clear)storage.del('partyRoom');
   updateURL();render();
 }
@@ -182,6 +207,7 @@ async function admit(){
   const waiting=Object.entries(requests).sort((a,b)=>(a[1].joined||0)-(b[1].joined||0));
   for(const [id,request] of waiting){
     if(!code||!room||room.state.phase!=='lobby')return;
+    const beforeCount=Object.keys(room.players||{}).length;
     const result=await mutate(current=>{
       if(current.state.phase!=='lobby')return;
       if(current.players?.[id])return current;
@@ -190,6 +216,8 @@ async function admit(){
       return {...current,players,info:{...current.info,count:Object.keys(players).length}};
     });
     const accepted=Boolean(result.snapshot.val()?.players?.[id]);
+    const afterCount=Object.keys(result.snapshot.val()?.players||{}).length;
+    if(result.committed&&afterCount>beforeCount)await remove(r('extraConsent'));
     await set(r(`admissions/${id}`),accepted?{accepted:true}:{accepted:false,reason:'Le salon est complet.'});
     await remove(r(`requests/${id}`));
   }
@@ -200,6 +228,7 @@ async function hostTick(){
   try{
     const state=room.state;
     if(state.phase==='lobby'){await admit();return}
+    if(isV2(state.mode)){await v2.tick();return}
     if(state.phase==='vote'){
       const snapshot=await get(r(`votes/${state.phaseId}`)),votes=snapshot.val()||{};
       const confirmed=Object.keys(state.eligible||{}).filter(id=>votes[id]).length;
@@ -222,6 +251,11 @@ async function start(){
   const count=Object.keys(room.players).length;
   if(count<3)throw Error('Il faut au moins 3 joueurs.');
   if(count<room.info.capacity&&!confirm(`Démarrer avec ${count} joueurs sur ${room.info.capacity} ?`))return;
+  if(isV2(lobbyMode)){
+    const ok=await v2.start(lobbyMode,lobbyTotal,v2Level);
+    if(!ok)throw Error('Le salon a changé, réessaie.');
+    return;
+  }
   const bank=themed(lobbyMode,lobbyTheme);
   if(!bank.length)throw Error('Pas de dilemme dans cette catégorie.');
   const state=newRound(room,lobbyMode,lobbyTotal,bank,now());state.theme=lobbyTheme;
@@ -248,16 +282,21 @@ async function cancelRound(){
     awards:null,result:{next:'round',noVote:true,message:'Manche annulée par l’hôte.'}}}));
 }
 async function backLobby(){
-  await mutate(current=>current.state.phase==='finished'
+  const result=await mutate(current=>current.state.phase==='finished'
     ?{...current,info:{...current.info,open:true},state:{phase:'lobby'}}:undefined);
+  if(result.committed){
+    await remove(r('extraConsent'));
+    v2Level='fun';
+  }
 }
 async function kick(id){
   if(id===uid||!confirm('Retirer ce joueur ?'))return;
-  await mutate(current=>{
+  const result=await mutate(current=>{
     if(current.state.phase!=='lobby')return;
     const players={...current.players};delete players[id];
     return {...current,players,info:{...current.info,count:Object.keys(players).length}};
   });
+  if(result.committed&&!result.snapshot.val()?.players?.[id])await remove(r('extraConsent'));
   await remove(r(`admissions/${id}`));
 }
 async function submitVote(){
@@ -285,6 +324,10 @@ function playersHTML(ranked=false){
 }
 const modeLabel=mode=>mode==='switch'?'Faire basculer':'La majorité';
 const actionHTML=(label,action,classes='secondary',disabled=false)=>`<button class="${classes}" data-action="${action}" ${disabled?'disabled':''}>${label}</button>`;
+const legacyModeCards=()=>`<div class="v2-mode-grid">
+  <button type="button" class="v2-mode ${lobbyMode==='majority'?'v2-selected':''}" data-legacy-mode="majority" aria-pressed="${lobbyMode==='majority'}"><span class="v2-icon">🗳️</span><strong>Tu préfères — La majorité</strong><small>Vote pour ton choix et prédis la majorité.</small></button>
+  <button type="button" class="v2-mode ${lobbyMode==='switch'?'v2-selected':''}" data-legacy-mode="switch" aria-pressed="${lobbyMode==='switch'}"><span class="v2-icon">🔀</span><strong>Tu préfères — Faire basculer</strong><small>Ajoutez des contraintes pour faire basculer les votes.</small></button>
+  </div>${renderModeCards(lobbyMode)}`;
 function homeHTML(){
   return `<div class="panel hero"><div class="symbol">✦</div><div class="label">Nouvel an 2027</div><h1>À toi de<br>jouer.</h1><p class="muted">Une soirée, des dilemmes impossibles, un seul classement.</p></div>
   <div class="panel stack"><label for="name">Ton pseudo</label><input id="name" maxlength="24" autocomplete="nickname" value="${esc(entryForm.name)}" placeholder="Ex. Amine">
@@ -296,12 +339,18 @@ function homeHTML(){
 }
 function lobbyHTML(){
   const count=Object.keys(room.players).length,themes=['Tous',...new Set(bankFor(lobbyMode).map(question=>question.theme))];
+  const members=roster(room),consented=members.filter(id=>v2Consents[id]===true).length;
+  const allConsented=members.length>0&&consented===members.length;
+  const selectedV2=V2_MODE_CARDS[lobbyMode];
   return `<div class="panel hero"><div class="label">Code de la partie</div><div class="room-code">${esc(code)}</div><p class="muted">Partage ce lien avec tes amis.</p>${actionHTML('Partager le lien 🔗','share','full')}</div>
   <div class="panel"><div class="row"><h2>Joueurs</h2><span class="pill">${count} / ${room.info.capacity}</span></div>${playersHTML()}</div>
-  ${isHost()?`<div class="panel stack"><h2>Tu préfères…</h2><label for="mode">Mode de jeu</label><select id="mode"><option value="majority" ${lobbyMode==='majority'?'selected':''}>La majorité</option><option value="switch" ${lobbyMode==='switch'?'selected':''}>Faire basculer</option></select>
-  <p class="fine">${lobbyMode==='majority'?'Vote pour ton choix puis prédis la majorité.':'Ajoutez chacun une contrainte négative pour conserver exactement 20 % des votes, arrondis.'}</p>
-  <label for="theme">Catégorie</label><select id="theme">${themes.map(theme=>`<option ${theme===lobbyTheme?'selected':''}>${esc(theme)}</option>`).join('')}</select>
-  <label for="total">Nombre de manches</label><select id="total">${[5,10,15,20,25,30].map(n=>`<option ${n===lobbyTotal?'selected':''}>${n}</option>`).join('')}</select>
+  <div class="panel stack"><h2>Mode Piquant</h2><label class="v2-consent"><input type="checkbox" data-v2-consent ${v2Consents[uid]===true?'checked':''}> J’ai 18 ans ou plus et je souhaite participer au mode Piquant.</label><p class="fine">Déclaration volontaire, sans vérification ni stockage d’âge. Refuser n’empêche pas de jouer aux cartes Fun.</p>
+  ${isHost()?`<p class="fine">Accords des joueurs présents : ${consented} / ${members.length}</p>`:''}</div>
+  ${isHost()?`<div class="panel stack"><h2>Choisir un jeu</h2>${legacyModeCards()}
+  ${selectedV2?`<p class="fine">${esc(selectedV2.desc)}</p><label for="v2-level">Niveau</label><select id="v2-level"><option value="fun" ${v2Level==='fun'?'selected':''}>Fun</option>${allConsented?`<option value="piquant" ${v2Level==='piquant'?'selected':''}>Piquant</option><option value="all" ${v2Level==='all'?'selected':''}>Tout mélanger</option>`:''}</select>`:''}
+  ${!isV2(lobbyMode)?`<p class="fine">${lobbyMode==='majority'?'Vote pour ton choix puis prédis la majorité.':'Ajoutez chacun une contrainte négative pour conserver exactement 20 % des votes, arrondis.'}</p>
+  <label for="theme">Catégorie</label><select id="theme">${themes.map(theme=>`<option ${theme===lobbyTheme?'selected':''}>${esc(theme)}</option>`).join('')}</select>`:''}
+  <label for="total">Nombre de manches</label><select id="total">${[1,5,10,15,20,30].map(n=>`<option ${n===lobbyTotal?'selected':''}>${n}</option>`).join('')}</select>
   ${actionHTML('Lancer le jeu','start','full',count<3||busy||!online)}</div>`:'<div class="panel"><p class="notice">En attente du lancement par l’hôte…</p></div>'}
   ${actionHTML('Quitter le salon','leave','ghost full')}`;
 }
@@ -319,6 +368,8 @@ function gameHTML(){
   const state=room.state;
   if(state.phase==='finished')
     return `<div class="panel hero winner"><div class="symbol">🏆</div><h1>Partie terminée !</h1><p>Bravo à tous.</p></div>${ranking()}${isHost()?actionHTML('Retour aux jeux','back','full'):'<p class="muted">En attente de l’hôte…</p>'}${actionHTML('Quitter le salon','leave','ghost full')}`;
+  if(isV2(state.mode)&&['extra','extraResult'].includes(state.phase))
+    return renderV2({room,uid,card:v2Card,ownInput:v2Input,draft:v2Draft,now:now(),online,busy})+ranking();
   let body=top(state);
   if(state.phase==='vote'){
     const confirmed=Boolean(ownVote),expired=now()>=state.deadline;
@@ -370,7 +421,7 @@ function clock(){
   const seconds=Math.max(0,Math.ceil((room.state.deadline-now())/1000));
   timer.textContent=String(Math.floor(seconds/60)).padStart(2,'0')+':'+String(seconds%60).padStart(2,'0');
   timer.classList.toggle('clock-low',seconds<20);
-  if(seconds===0)for(const button of el.querySelectorAll('[data-action="vote"],[data-action="constraint"]'))button.disabled=true;
+  if(seconds===0)for(const button of el.querySelectorAll('[data-action="vote"],[data-action="constraint"],[data-v2="submit"],[data-v2="skip"]'))button.disabled=true;
 }
 async function share(){
   const url=new URL(location.href);url.searchParams.set('room',code);
@@ -386,20 +437,51 @@ el.addEventListener('input',event=>{
   if(target.id==='name')entryForm.name=target.value;
   if(target.id==='invite'){entryForm.code=cleanCode(target.value);target.value=entryForm.code}
   if(target.id==='constraint')draft.constraint=target.value;
+  if(target.id==='v2-text')v2Draft.text=target.value;
+  if(target.id==='v2-number')v2Draft.number=target.value;
 });
-el.addEventListener('change',event=>{
+el.addEventListener('change',async event=>{
   const target=event.target;
   if(target.id==='avatar')entryForm.avatar=target.value;
   if(target.id==='capacity')entryForm.capacity=Number(target.value);
   if(target.id==='mode'){lobbyMode=target.value;lobbyTheme='Tous';render()}
   if(target.id==='theme')lobbyTheme=target.value;
   if(target.id==='total')lobbyTotal=Number(target.value);
+  if(target.id==='v2-level'){v2Level=target.value;render()}
+  if(target.matches('[data-v2-consent]')){
+    try{
+      await v2.consent(target.checked);
+      if(!target.checked)v2Level='fun';
+    }catch(error){reportError(error)}
+    render();
+  }
 });
 el.addEventListener('click',async event=>{
   const button=event.target.closest('button');
   if(!button||button.disabled)return;
+  if(button.dataset.v2Mode){lobbyMode=button.dataset.v2Mode;v2Level='fun';render();return}
+  if(button.dataset.legacyMode){lobbyMode=button.dataset.legacyMode;lobbyTheme='Tous';v2Level='fun';render();return}
   if(button.dataset.choose){draft.choice=button.dataset.choose;render();return}
   if(button.dataset.guess){draft.guess=button.dataset.guess;render();return}
+  for(const key of ['choice','guess','number']){
+    const prop='v2'+key[0].toUpperCase()+key.slice(1);
+    if(button.dataset[prop]!==undefined){v2Draft[key]=button.dataset[prop];render();return}
+  }
+  if(button.dataset.v2){
+    if(busy)return;
+    busy=true;button.disabled=true;
+    try{
+      const action=button.dataset.v2;
+      if(action==='submit'||action==='skip'){
+        const phase=room.state.phaseId;
+        const input=await v2.submit(buildInput(room.state,v2Draft,action==='skip'),v2Card);
+        if(room?.state.phaseId===phase)v2Input=input;
+      }else if(action==='next')await v2.next();
+      else if(action==='cancel'&&confirm('Annuler la manche sans nouveau point ?'))await v2.cancel();
+    }catch(error){reportError(error)}
+    finally{busy=false;render();hostTick()}
+    return;
+  }
   if(busy)return;
   const action=button.dataset.action;
   if(!action&&!button.dataset.kick)return;
