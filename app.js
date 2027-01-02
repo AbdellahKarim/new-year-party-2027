@@ -1,12 +1,12 @@
 import {initializeApp} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-app.js';
 import {getAuth,signInAnonymously,setPersistence,browserLocalPersistence} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-auth.js';
 import {getDatabase,ref,get,set,update,remove,onValue,onDisconnect,runTransaction} from 'https://www.gstatic.com/firebasejs/13.5.1/firebase-database.js';
-import {MAJORITY,SWITCH} from './questions.js';
-import {list,roster,newRound,nextAuthor,addConstraint,voteResult,makeId} from './engine.js';
-import {MODES as V2_MODE_CARDS} from './party-v2-content.js';
-import {isV2} from './party-v2-engine.js';
-import {createV2Controller} from './party-v2-bridge.js';
-import {renderV2,renderModeCards,blankDraft,buildInput} from './party-v2-ui.js';
+import {MAJORITY,SWITCH} from './questions.js?v=20270102.1';
+import {list,roster,newRound,nextAuthor,addConstraint,voteResult,makeId} from './engine.js?v=20270102.1';
+import {MODES as V2_MODE_CARDS} from './party-v2-content.js?v=20270102.1';
+import {isV2} from './party-v2-engine.js?v=20270102.1';
+import {createV2Controller} from './party-v2-bridge.js?v=20270102.1';
+import {renderV2,renderModeCards,blankDraft,buildInput} from './party-v2-ui.js?v=20270102.1';
 
 const config={
   apiKey:'AIzaSyDAAkDtRl06eedUQkeJUPG_7lMmv8bvink',
@@ -28,15 +28,16 @@ const makeRoomCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'
 let uid='',code='',room=null,info=null,requests={},presence={},ownVote=null,ownConstraint=null;
 let online=false,offset=0,unsubs=[],phaseUnsubs=[],phaseKey='',busy=false,hostBusy=false,pending=false,toastId,watching=false,requestSent=false;
 let draft={choice:'',guess:'',constraint:''},lobbyMode='majority',lobbyTotal=10,lobbyTheme='Tous';
-let v2Input=null,v2InputPending=false,v2Card=null,v2Draft=blankDraft(),v2Consents={},v2OwnOff=()=>{},v2Level='fun';
+let v2Input=null,v2InputPending=false,v2Card=null,v2Draft=blankDraft(),v2Consents={},v2OwnOff=()=>{},v2Level='fun',v2Diagnostic=null;
 const entryForm={name:storage.get('partyName')||'',avatar:storage.get('partyAvatar')||AVATARS[0],capacity:9,code:cleanCode(new URLSearchParams(location.search).get('room'))};
 const now=()=>Date.now()+offset;
 const base=()=>`rooms/${code}`;
 const r=path=>ref(db,`${base()}${path?'/'+path:''}`);
 const v2=createV2Controller({
   r,get,set,update,runTransaction,onValue,
-  getRoom:()=>room,getUid:()=>uid,now,isOnline:()=>online,
-  onError:error=>console.warn('V2 Firebase',error)
+  getRoom:()=>room,getUid:()=>uid,getRoomPath:()=>base(),now,isOnline:()=>online,
+  onError:error=>console.warn('V2 Firebase',error),
+  onDiagnostic:error=>{v2Diagnostic={...v2Diagnostic,error};render()}
 });
 const isHost=()=>room?.info?.host===uid;
 const isMember=()=>Boolean(room?.players?.[uid]);
@@ -66,6 +67,13 @@ function stopWatching(){
   unsubs=[];phaseUnsubs=[];phaseKey='';watching=false;
 }
 function resetDraft(){draft={choice:'',guess:'',constraint:''};ownVote=null;ownConstraint=null}
+async function refreshV2Diagnostic(phaseId){
+  if(!isHost()||room?.state.phaseId!==phaseId)return;
+  try{
+    const status=await v2.inspect(room.state);
+    if(room?.state.phaseId===phaseId&&status){v2Diagnostic={...v2Diagnostic,status};render()}
+  }catch(error){console.warn('V2 confirmation diagnostic unavailable',error)}
+}
 function watch(target,callback,collection=unsubs,onError=reportError){
   collection.push(onValue(target,snapshot=>callback(snapshot.val()),onError));
 }
@@ -84,13 +92,17 @@ function observePhase(){
   phaseUnsubs.forEach(unsubscribe=>unsubscribe());phaseUnsubs=[];phaseKey=key;resetDraft();
   v2Input=null;v2Card=null;v2Draft=blankDraft();
   v2InputPending=false;
+  v2Diagnostic=null;
   if(!key)return;
   if(isV2(state.mode)&&state.phase==='extra'){
     const phaseId=state.phaseId;
     v2OwnOff=v2.watchOwn(state,
       value=>{if(room?.state.phaseId===phaseId&&!v2InputPending){v2Input=value;render()}},
       value=>{if(room?.state.phaseId===phaseId){v2Card=value;render()}});
-    if(isHost())phaseUnsubs.push(onValue(r('extraInputs/'+phaseId),()=>hostTick(),reportError));
+    if(isHost()){
+      refreshV2Diagnostic(phaseId);
+      phaseUnsubs.push(onValue(r('extraInputs/'+phaseId),()=>{refreshV2Diagnostic(phaseId);hostTick()},reportError));
+    }
     return;
   }
   if(state.phase==='vote'){
@@ -383,7 +395,7 @@ function gameHTML(){
   if(state.phase==='finished')
     return `<div class="panel hero winner"><div class="symbol">🏆</div><h1>Partie terminée !</h1><p>Bravo à tous.</p></div>${ranking()}${isHost()?actionHTML('Retour aux jeux','back','full'):'<p class="muted">En attente de l’hôte…</p>'}${actionHTML('Quitter le salon','leave','ghost full')}`;
   if(isV2(state.mode)&&['extra','extraResult'].includes(state.phase))
-    return renderV2({room,uid,card:v2Card,ownInput:v2Input,draft:v2Draft,now:now(),online,busy})+ranking();
+    return renderV2({room,uid,card:v2Card,ownInput:v2Input,draft:v2Draft,now:now(),online,busy,diagnostic:v2Diagnostic})+ranking();
   let body=top(state);
   if(state.phase==='vote'){
     const confirmed=Boolean(ownVote),expired=now()>=state.deadline;

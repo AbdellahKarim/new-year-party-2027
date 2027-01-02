@@ -72,6 +72,13 @@ const html=renderV2({room,uid:'p1'});assert.ok(html.includes('+1 point'));assert
 const readyHTML=renderV2({room:{...room,state:{...old.state,progress:p.length}},uid:'p1',now:t,isHost:true});
 assert.ok(readyHTML.includes('Révéler les résultats'));
 assert.equal(Object.getPrototypeOf(win.state.result.details.counts),Object.prototype);
+const diagnosticHTML=renderV2({room:{...room,state:old.state},uid:'p1',now:t,isHost:true,
+ diagnostic:{status:{confirmed:2,expected:3,missing:['p3']},error:{code:'PERMISSION_DENIED',operation:'publish() -> results transaction',path:'/rooms/ROOM1234/public',message:'Permission denied'}}});
+assert.ok(diagnosticHTML.includes('PERMISSION_DENIED'));
+assert.ok(diagnosticHTML.includes('publish() -&gt; results transaction'));
+assert.ok(diagnosticHTML.includes('ROOM1234/public'));
+assert.ok(diagnosticHTML.includes('p3'));
+assert.ok(!diagnosticHTML.includes('"choice"'));
 assert.throws(()=>buildInput({kind:'offer'},blankDraft()));assert.deepEqual(buildInput({kind:'offer'},{number:'0'}),{kind:'offer',number:0});
 const rules=JSON.parse(readFileSync(new URL('./database.rules.json',import.meta.url),'utf8')).rules;
 assert.equal(rules['.read'],false);assert.equal(rules['.write'],false);
@@ -126,10 +133,14 @@ const phase6=read(r6('public')).state;
 await Promise.all(six.slice(0,5).map(id=>controller6(id).submit({kind:'who',choice:'s2',guess:'s2'},null)));
 await host6.tick();
 assert.equal(read(r6('public')).state.progress,5);
+const missingDiagnostic=await host6.inspect(phase6);
+assert.deepEqual(missingDiagnostic,{phaseId:phase6.phaseId,confirmed:5,expected:6,stored:5,missing:['s6']});
+assert.ok(!JSON.stringify(missingDiagnostic).includes('"choice"'));
 const reconnectedHost=controller6('s1');
 failNextInputWrite=true;
 await controller6('s6').submit({kind:'who',choice:'s2',guess:'s2'},null);
 assert.ok(read(r6('extraInputs/'+phase6.phaseId+'/s6')));
+assert.deepEqual((await host6.inspect(read(r6('public')).state)).missing,[]);
 loseNextTransactionAck=true;
 await reconnectedHost.reveal();
 assert.equal(read(r6('public')).state.phase,'extraResult');

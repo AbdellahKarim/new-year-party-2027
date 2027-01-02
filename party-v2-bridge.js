@@ -1,6 +1,6 @@
 // Couche Firebase injectée (sans nouvelle initialisation Firebase).
-import {isV2,prepareRound,advance,continueReview,cancelRound,confirmed,applyPack,validInput,values} from './party-v2-engine.js';
-export function createV2Controller({r,get,set,update,runTransaction,onValue,getRoom,getUid,now=Date.now,isOnline=()=>true,onError=console.error}){
+import {isV2,prepareRound,advance,continueReview,cancelRound,confirmed,applyPack,validInput,values} from './party-v2-engine.js?v=20270102.1';
+export function createV2Controller({r,get,set,update,runTransaction,onValue,getRoom,getUid,getRoomPath=()=>'',now=Date.now,isOnline=()=>true,onError=console.error,onDiagnostic=()=>{}}){
  let running=false;
  const hostOnly=()=>{const room=getRoom();if(!room||room.info.host!==getUid())throw Error('Action réservée à l’hôte.');return room};
  const same=(a,b)=>a&&b&&a.phase===b.phase&&a.phaseId===b.phaseId&&a.mode===b.mode;
@@ -19,7 +19,15 @@ export function createV2Controller({r,get,set,update,runTransaction,onValue,getR
    }
   }
  }
- const read=path=>retry(()=>get(r(path)));
+ const fullPath=path=>'/'+[getRoomPath(),path].filter(Boolean).join('/');
+ async function firebaseCall(operation,path,work){
+  try{return await work()}
+  catch(error){
+   onDiagnostic({type:'error',operation,path:fullPath(path),code:error?.code||'unknown',message:error?.message||String(error)});
+   throw error;
+  }
+ }
+ const read=(path,operation='read')=>firebaseCall(operation,path,()=>retry(()=>get(r(path))));
  const secretPath=s=>'extraPrivate/'+s.roundId+'/steps/'+s.phaseId;
  const ownCardsPath=s=>'extraPrivate/'+s.roundId+'/cards/'+s.phaseId+'/'+getUid();
  // Écrire d'abord au chemin privé propre au NOUVEL identifiant de phase.
@@ -27,31 +35,40 @@ export function createV2Controller({r,get,set,update,runTransaction,onValue,getR
  async function publish(pack,expected,initialOrder){
   const s=pack.state;
   if(!isOnline())throw Error('Connexion indisponible.');
-  await retry(()=>update(r('extraPrivate/'+s.roundId),{
+  await firebaseCall('publish() -> checkpoint update', 'extraPrivate/'+s.roundId, ()=>retry(()=>update(r('extraPrivate/'+s.roundId),{
     ['steps/'+s.phaseId]:pack.secret,
     ['cards/'+s.phaseId]:Object.keys(pack.cards||{}).length?pack.cards:null
-  }));
-  const result=await retry(()=>runTransaction(r('public'),room=>{
+  })));
+  const result=await firebaseCall('publish() -> results transaction','public',()=>retry(()=>runTransaction(r('public'),room=>{
    if(!room||room.info.host!==getUid()||!same(room.state,expected))return;
    if(initialOrder&&JSON.stringify(roster(room))!==JSON.stringify(initialOrder))return;
    return applyPack(room,pack,expected);
-  },{applyLocally:false}));
+  },{applyLocally:false})));
   if(result.committed)return true;
   const current=result.snapshot?.val();
   if(current?.state?.roundId===s.roundId&&current.state.phaseId===s.phaseId)return true;
+  onDiagnostic({type:'error',operation:'publish() -> results transaction',path:fullPath('public'),
+   code:'transaction-not-committed',message:'La transaction a été annulée car la phase attendue ne correspond plus à l’état courant.'});
   throw Error('Publication refusée : la phase '+expected.phaseId+' a changé avant l’enregistrement des résultats.');
  }
  async function secret(s){
-  const value=(await read(secretPath(s))).val();
+  const value=(await read(secretPath(s),'read private checkpoint')).val();
   if(!value)throw Error('Checkpoint privé introuvable. Vérifie les nouvelles règles Firebase.');
   return value;
  }
  async function advanceIfReady(s,requireReady=false){
-  const extra=await secret(s),inputs=(await read('extraInputs/'+s.phaseId)).val()||{};
+  const extra=await secret(s),inputs=(await read('extraInputs/'+s.phaseId,'read confirmations')).val()||{};
   const n=confirmed(s,inputs,extra),expected=Object.keys(s.expected||{}).length;
   if(n<expected&&now()<s.deadline){
-   if(n!==(s.progress||0))await retry(()=>runTransaction(r('public'),v=>v&&same(v.state,s)&&v.info.host===getUid()
-    ?{...v,state:{...v.state,progress:n}}:undefined,{applyLocally:false}));
+   if(n!==(s.progress||0)){
+    const result=await firebaseCall('advanceIfReady() -> confirmation progress transaction','public',()=>retry(()=>runTransaction(r('public'),v=>v&&same(v.state,s)&&v.info.host===getUid()
+     ?{...v,state:{...v.state,progress:n}}:undefined,{applyLocally:false})));
+    const current=result.snapshot?.val();
+    if(!result.committed&&current?.state?.phaseId===s.phaseId){
+     onDiagnostic({type:'error',operation:'advanceIfReady() -> confirmation progress transaction',path:fullPath('public'),
+      code:'transaction-not-committed',message:'La transaction de progression a été annulée alors que la phase est toujours active.'});
+    }
+   }
    if(requireReady)throw Error('Les résultats ne sont pas prêts : les joueurs n’ont pas tous confirmé et le délai n’est pas écoulé.');
    return false;
   }
@@ -116,7 +133,7 @@ export function createV2Controller({r,get,set,update,runTransaction,onValue,getR
    const rankOwners=card?.ownBoard?{[card.ownBoard]:uid}:{};
    if(!validInput(s,uid,input,{rankMoves,rankOwners}))throw Error('Réponse invalide ou incomplète.');
    const path='extraInputs/'+s.phaseId+'/'+uid;
-   try{await retry(()=>set(r(path),input))}
+   try{await firebaseCall('submit() -> confirmation write',path,()=>retry(()=>set(r(path),input)))}
    catch(error){
     try{
      const stored=(await read(path)).val();
@@ -138,6 +155,18 @@ export function createV2Controller({r,get,set,update,runTransaction,onValue,getR
   async consent(value){
    const room=getRoom();if(!room||room.state.phase!=='lobby')throw Error('Le choix est disponible dans le salon.');
    await set(r('extraConsent/'+getUid()),value===true);
+  },
+  async inspect(s){
+   if(!s||!isV2(s.mode)||s.phase!=='extra'||getRoom()?.info?.host!==getUid())return null;
+   const extra=await secret(s),inputs=(await read('extraInputs/'+s.phaseId,'inspect confirmations')).val()||{};
+   const expected=Object.keys(s.expected||{}),validIds=expected.filter(id=>validInput(s,id,inputs[id],extra));
+   return {
+    phaseId:s.phaseId,
+    confirmed:validIds.length,
+    expected:expected.length,
+    stored:expected.filter(id=>Object.hasOwn(inputs,id)).length,
+    missing:expected.filter(id=>!validIds.includes(id))
+   };
   }
  };
 }

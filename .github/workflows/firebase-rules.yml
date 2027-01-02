@@ -1,0 +1,26 @@
+name: Firebase rules
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Test game engines and host diagnostics
+        run: |
+          node test-engine.mjs
+          node test-party-v2.mjs
+      - name: Test Firebase rules in the Realtime Database Emulator
+        run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-new-year-party-2027 --only database "node test-database-emulator.mjs"
