@@ -1,6 +1,6 @@
-# NEW YEAR PARTY 2027 — V1
+# NEW YEAR PARTY 2027
 
-Jeu de soirée multijoueur en français, pensé pour Safari sur iPhone. Application statique (HTML/CSS/JavaScript natifs), Firebase Authentication anonyme et Realtime Database. Aucun build, npm, serveur dédié ou backend payant.
+Jeux de soirée multijoueurs en français, pensés pour Safari sur iPhone. Application statique (HTML/CSS/JavaScript natifs), Firebase Authentication anonyme et Realtime Database. Aucun build, npm, serveur dédié ou backend payant.
 
 ## Publication
 
@@ -11,7 +11,15 @@ Jeu de soirée multijoueur en français, pensé pour Safari sur iPhone. Applicat
 
 Tous les liens et imports de l’application sont relatifs au dépôt, ce qui permet son hébergement sous le chemin d’un projet GitHub Pages. Les imports Firebase chargent le SDK Web 13.5.1 depuis le CDN officiel. La configuration Web dans `app.js` est publique et ne constitue pas une clé d’administration.
 
-## Règles du jeu
+## Modes de jeu
+
+La V1 conserve les deux modes historiques, **Tu préfères — La majorité** et **Tu préfères — Faire basculer**, ainsi que leurs banques de 164 et 60 dilemmes. Six modes supplémentaires partagent le même salon, les mêmes pseudos/avatars et le classement : **Qui pourrait… ?**, **L’imposteur**, **Qui a écrit ça ?**, **Classement à l’aveugle**, **Même cerveau** et **Combien pour le faire ?**. Les modes V2 utilisent 330 cartes et sauvegardent les réponses secrètes séparément de l’état public.
+
+Le niveau **Piquant** et le mélange **Tout mélanger** sont disponibles uniquement quand chaque joueur présent coche explicitement qu’il a 18 ans ou plus et souhaite participer. Cette déclaration n’est pas une vérification d’âge ; aucune date de naissance n’est demandée ou stockée. Les joueurs peuvent toujours refuser et jouer en Fun.
+
+Après mise à jour du site, publie le nouveau `database.rules.json` dans Firebase Console > Realtime Database > Règles avant de démarrer un mode V2. Aucun changement de projet Firebase ni de configuration GitHub Pages n’est nécessaire. Détails du raccordement et des protections des données : [`INTEGRATION.md`](./INTEGRATION.md).
+
+## Règles des modes V1
 
 - **La majorité** : choix personnel et prédiction distincte, verrouillage à la confirmation, révélation dès que tous ont confirmé ou après 180 secondes. Un point par prédiction correcte si la majorité est claire ; égalité sans point.
 - **Faire basculer** : vote initial de tous ; en cas d’égalité la manche s’arrête sans point. L’option majoritaire initiale reste la cible. Objectif exact `max(1, Math.round(votants * 0.20))`. Chaque auteur ajoute une contrainte cumulative, puis tous revotent. Seul le dernier auteur marque un point si le nombre restant sur la cible est exactement l’objectif. Zéro termine sans point ; sinon, y compris si un seul vote reste, l’auteur suivant joue. Contrainte : 90 secondes. Revote incomplet après 180 secondes : manche annulée.
@@ -19,7 +27,7 @@ Tous les liens et imports de l’application sont relatifs au dépôt, ce qui pe
 
 ## Tests locaux
 
-Avec Node.js récent : `node --check app.js`, `node --check engine.js`, `node --check questions.js` et `node test-engine.mjs`. L’émulateur Firebase n’est pas nécessaire au fonctionnement et les règles doivent être publiées sur le projet avant un essai multi-appareils.
+Avec Node.js récent : vérifier la syntaxe de `app.js`, `engine.js`, `questions.js` et des quatre modules `party-v2-*.js`, puis lancer `node test-engine.mjs` et `node test-party-v2.mjs`. L’émulateur Firebase n’est pas nécessaire au fonctionnement et les règles doivent être publiées sur le projet avant un essai multi-appareils.
 
 ## Limites
 
