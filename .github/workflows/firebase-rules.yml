@@ -18,9 +18,12 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+          cache: npm
+      - name: Install Firebase Rules test SDK
+        run: npm ci
       - name: Test game engines and host diagnostics
         run: |
           node test-engine.mjs
           node test-party-v2.mjs
       - name: Test Firebase rules in the Realtime Database Emulator
-        run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-new-year-party-2027 --only database,auth "node test-database-emulator.mjs"
+        run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-new-year-party-2027 --only database "node test-database-emulator.mjs"

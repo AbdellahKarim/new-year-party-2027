@@ -27,7 +27,7 @@ Cette correction ne modifie pas `database.rules.json` : aucune nouvelle publicat
 
 ## Tests locaux
 
-Avec Node.js récent : vérifier la syntaxe de `app.js`, `engine.js`, `questions.js` et des modules `party-v2-*.js`, puis lancer `node test-engine.mjs` et `node test-party-v2.mjs`. Ces tests couvrent les huit jeux, les confirmations manquantes, la reconnexion de l’hôte, et l’idempotence des points. Pour vérifier les droits et les publications atomiques contre les véritables règles du dépôt, lancer `npx --yes firebase-tools@16.0.1 emulators:exec --project demo-new-year-party-2027 --only database,auth "node test-database-emulator.mjs"` ; le test utilise uniquement les émulateurs, jamais le projet Firebase de production. L’application affiche sa version et utilise un identifiant de version sur ses imports JavaScript pour empêcher la réutilisation d’anciens modules par le cache.
+Avec Node.js récent : installer les dépendances avec `npm ci`, puis lancer `node test-engine.mjs` et `node test-party-v2.mjs`. Ces tests couvrent les huit jeux, les confirmations manquantes, la reconnexion de l’hôte et l’idempotence des points. Pour vérifier les droits et les transactions Firebase contre les règles du dépôt, lancer `npx --yes firebase-tools@16.0.1 emulators:exec --project demo-new-year-party-2027 --only database "node test-database-emulator.mjs"` ; le test utilise uniquement l’émulateur, jamais le projet Firebase de production. L’application affiche sa version et utilise un identifiant de version sur ses imports JavaScript pour éviter la réutilisation d’anciens modules en cache.
 
 ## Limites
 
