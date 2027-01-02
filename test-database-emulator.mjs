@@ -34,6 +34,9 @@ async function request(path,{uid,method='GET',body,headers={}}={}){
  return {response,value};
 }
 
+const loadedRules=await request('.settings/rules',{headers:{Authorization:'Bearer owner'}});
+console.log('Emulator rules endpoint:',loadedRules.response.status,JSON.stringify(loadedRules.value).slice(0,1000));
+
 async function transaction(path,uid,update){
  for(let attempt=0;attempt<5;attempt++){
   const read=await request(path,{uid,headers:{'X-Firebase-ETag':'true'}});
@@ -53,6 +56,9 @@ async function transaction(path,uid,update){
 
 const players=Object.fromEntries(ids.map((id,index)=>[id,{name:id,avatar:'🎉',score:0,joined:now+index}]));
 const lobby={info:{host:ids[0],capacity:3,open:true,count:3,created:now},players,state:{phase:'lobby'}};
+await request('rooms/SHORT/public',{uid:ids[0],method:'PUT',body:lobby});
+const invalidRoom=(await request('rooms/SHORT/public',{uid:ids[0]})).value;
+assert.equal(invalidRoom,null,'configured room-code rules must reject invalid room paths');
 const seed=await request(`rooms/${roomCode}/public`,{uid:ids[0],method:'PUT',body:lobby});
 assert.equal(seed.response.status,200,'host must be allowed to create a valid three-player room: '+JSON.stringify(seed.value));
 
