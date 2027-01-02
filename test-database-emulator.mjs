@@ -34,7 +34,10 @@ try{
   'Firebase must preserve the checkpoint and omit the null card path');
 
  const publicPath=`rooms/${roomCode}/public`;
- const start=await db.host.ref(publicPath).transaction(current=>applyPack(current,pack,current.state),undefined,false);
+ const lobbySnapshot=await db.host.ref(publicPath).once('value');
+ assert.equal(lobbySnapshot.val().state.phase,'lobby');
+ const start=await db.host.ref(publicPath).transaction(
+  current=>current?applyPack(current,pack,current.state):undefined,undefined,false);
  assert.equal(start.committed,true,'actual RTDB transaction must publish the initial phase');
  const live=(await db.host.ref(publicPath).once('value')).val();
  assert.equal(live.state.phaseId,pack.state.phaseId);
@@ -59,7 +62,7 @@ try{
  const results=advance(pack.state,allInputs,pack.secret,now+1000);
  const expected=JSON.parse(JSON.stringify(applyPack(live,results,pack.state)));
  const publication=await db.host.ref(publicPath).transaction(
-  current=>applyPack(current,results,pack.state),undefined,false);
+  current=>current?applyPack(current,results,pack.state):undefined,undefined,false);
  assert.equal(publication.committed,true,'actual RTDB transaction must publish results');
  assert.deepEqual(publication.snapshot.val(),expected,
   'result object must survive the Firebase SDK serialization exactly');
