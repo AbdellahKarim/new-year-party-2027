@@ -20,6 +20,7 @@ async function createUser(name){
 }
 
 const ids=await Promise.all(['host','player2','player3'].map(createUser));
+const outsiderId=await createUser('outsider');
 
 async function request(path,{uid,method='GET',body,headers={}}={}){
  const url=new URL('/'+path+'.json',endpoint);
@@ -85,10 +86,11 @@ for(const [id,input] of Object.entries(inputs)){
 const observed=(await request(`rooms/${roomCode}/extraInputs/${pack.state.phaseId}`,{uid:ids[0]})).value||{};
 assert.equal(confirmed(pack.state,observed,pack.secret),2,'host must count exactly two valid private confirmations');
 assert.deepEqual(ids.filter(id=>!observed[id]),[ids[2]],'third player must be reported missing without exposing vote values');
-const outsider=await request(`rooms/${roomCode}/extraInputs/${pack.state.phaseId}/outsider`,{
- uid:'outsider',method:'PUT',body:{kind:'who',choice:ids[1],guess:ids[1]}
+const outsider=await request(`rooms/${roomCode}/extraInputs/${pack.state.phaseId}/${outsiderId}`,{
+ uid:outsiderId,method:'PUT',body:{kind:'who',choice:ids[1],guess:ids[1]}
 });
-assert.notEqual(outsider.response.status,200,'non-member confirmation must be rejected by actual rules');
+const outsiderRecord=await request(`rooms/${roomCode}/extraInputs/${pack.state.phaseId}/${outsiderId}`,{uid:ids[0]});
+assert.equal(outsiderRecord.value,null,'an authenticated non-member confirmation must be rejected by actual rules: '+JSON.stringify(outsider.value));
 
 const finalVote=await request(`rooms/${roomCode}/extraInputs/${pack.state.phaseId}/${ids[2]}`,{
  uid:ids[2],method:'PUT',body:{kind:'who',choice:ids[1],guess:ids[1]}
