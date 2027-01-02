@@ -12,6 +12,7 @@ export const newId=()=>crypto.randomUUID().replaceAll('-','');
 const clean=x=>String(x??'').trim();
 export const normalize=x=>clean(x).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 const countBy=arr=>arr.reduce((acc,v)=>(acc[v]=(acc[v]||0)+1,acc),Object.create(null));
+const serialCounts=arr=>Object.fromEntries(Object.entries(countBy(arr)));
 const tops=counts=>{
  const entries=Object.entries(counts);if(!entries.length)return [];
  const n=Math.max(...entries.map(([,c])=>c));return entries.filter(([,c])=>c===n).map(([key])=>key);
@@ -113,7 +114,7 @@ export function advance(s,inputMap,secretIn,now=Date.now()){
  const secret=clone(secretIn),rows=usable(s,inputMap,secret),players=ids(s);
  switch(s.kind){
   case 'who':{
-   const counts=countBy(rows.map(x=>x.choice)),winner=oneWinner(counts);
+   const counts=serialCounts(rows.map(x=>x.choice)),winner=oneWinner(counts);
    const winners=winner?rows.filter(x=>x.guess===winner).map(x=>x.uid):[];
    return reviewWith(s,secret,now,winner?'Un joueur arrive en tête !':'Égalité ou aucun vote : aucun point.',points(winners),{type:'who',question:s.question,counts,winner:winner||'',total:rows.length});
   }
@@ -124,7 +125,7 @@ export function advance(s,inputMap,secretIn,now=Date.now()){
    return stageWith(s,secret,'suspect',players,now,90,{question:'Qui est l’imposteur ?',clues});
   }
   case 'suspect':{
-   const counts=countBy(rows.map(x=>x.choice)),suspect=oneWinner(counts);
+   const counts=serialCounts(rows.map(x=>x.choice)),suspect=oneWinner(counts);
    const caught=rows.length>=2&&suspect===secret.impostor;
    const winners=rows.length<2?[]:caught?rows.filter(x=>x.choice===secret.impostor&&x.uid!==secret.impostor).map(x=>x.uid):[secret.impostor];
    return reviewWith(s,secret,now,rows.length<2?'Votes insuffisants : aucun point.':caught?'L’imposteur est démasqué !':'L’imposteur a réussi à se cacher !',points(winners),{type:'impostor',word:secret.q.text,impostor:secret.impostor,counts,caught});
@@ -138,7 +139,7 @@ export function advance(s,inputMap,secretIn,now=Date.now()){
   case 'author_guess':{
    const index=s.answerIndex,answer=secret.queue[index],winners=rows.filter(r=>r.choice===answer.uid&&r.uid!==answer.uid).map(r=>r.uid);
    const next=index+1<secret.queue.length?'author_next':'round';
-   return reviewWith(s,secret,now,'Auteur révélé !',points(winners),{type:'author',author:answer.uid,text:answer.text,answerIndex:index,answerCount:secret.queue.length,counts:countBy(rows.map(r=>r.choice))},next);
+   return reviewWith(s,secret,now,'Auteur révélé !',points(winners),{type:'author',author:answer.uid,text:answer.text,answerIndex:index,answerCount:secret.queue.length,counts:serialCounts(rows.map(r=>r.choice))},next);
   }
   case 'rank':{
    const i=s.itemIndex;
@@ -160,7 +161,7 @@ export function advance(s,inputMap,secretIn,now=Date.now()){
    return stageWith(s,secret,'best_rank',players,now,90,{question:s.question,boards});
   }
   case 'best_rank':{
-   const counts=countBy(rows.map(x=>x.choice)),winner=oneWinner(counts);
+   const counts=serialCounts(rows.map(x=>x.choice)),winner=oneWinner(counts);
    return reviewWith(s,secret,now,winner?'Le meilleur classement a été choisi !':'Égalité ou aucun vote : aucun point.',points(winner?[secret.rankOwners[winner]]:[]),{type:'rank',counts,winner:winner||'',owners:secret.rankOwners,boards:s.boards});
   }
   case 'match':{

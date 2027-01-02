@@ -17,7 +17,7 @@ La V1 conserve les deux modes historiques, **Tu préfères — La majorité** et
 
 Le niveau **Piquant** et le mélange **Tout mélanger** sont disponibles uniquement quand chaque joueur présent coche explicitement qu’il a 18 ans ou plus et souhaite participer. Cette déclaration n’est pas une vérification d’âge ; aucune date de naissance n’est demandée ou stockée. Les joueurs peuvent toujours refuser et jouer en Fun.
 
-Après mise à jour du site, publie le nouveau `database.rules.json` dans Firebase Console > Realtime Database > Règles avant de démarrer un mode V2. Aucun changement de projet Firebase ni de configuration GitHub Pages n’est nécessaire. Détails du raccordement et des protections des données : [`INTEGRATION.md`](./INTEGRATION.md).
+Cette correction ne modifie pas `database.rules.json` : aucune nouvelle publication des règles n’est nécessaire si la version actuelle est déjà publiée. Si les règles V2 actuelles n’ont jamais été publiées, fais-le dans Firebase Console > Realtime Database > Règles avant de démarrer un mode V2. Aucun changement de projet Firebase ni de configuration GitHub Pages n’est nécessaire. Détails du raccordement et des protections des données : [`INTEGRATION.md`](./INTEGRATION.md).
 
 ## Règles des modes V1
 
@@ -27,7 +27,7 @@ Après mise à jour du site, publie le nouveau `database.rules.json` dans Fireba
 
 ## Tests locaux
 
-Avec Node.js récent : vérifier la syntaxe de `app.js`, `engine.js`, `questions.js` et des quatre modules `party-v2-*.js`, puis lancer `node test-engine.mjs` et `node test-party-v2.mjs`. L’émulateur Firebase n’est pas nécessaire au fonctionnement et les règles doivent être publiées sur le projet avant un essai multi-appareils.
+Avec Node.js récent : vérifier la syntaxe de `app.js`, `engine.js`, `questions.js` et des quatre modules `party-v2-*.js`, puis lancer `node test-engine.mjs` et `node test-party-v2.mjs`. Les tests couvrent les huit modes, les réponses manquantes, les six confirmations, la reconnexion de l’hôte, le secours manuel et l’application idempotente des points. L’émulateur Firebase n’est pas nécessaire au fonctionnement.
 
 ## Limites
 
