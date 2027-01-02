@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {prepareRound,advance,applyPack,confirmed} from './party-v2-engine.js';
 
 const project='demo-new-year-party-2027';
-const namespace=project;
+const namespace=project+'-default-rtdb';
 const endpoint=process.env.FIREBASE_DATABASE_EMULATOR_URL||'http://127.0.0.1:9000';
 const authEndpoint=process.env.FIREBASE_AUTH_EMULATOR_URL||'http://127.0.0.1:9099';
 const roomCode='EMUTEST1';
