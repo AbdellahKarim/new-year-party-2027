@@ -64,8 +64,10 @@ assert.equal(JSON.stringify(JSON.parse(JSON.stringify(privatePayload))),JSON.str
  'the exact multi-path checkpoint update must be valid JSON');
 const checkpoint=await request(`rooms/${roomCode}/extraPrivate/${pack.state.roundId}`,{uid:ids[0],method:'PATCH',body:privatePayload});
 assert.equal(checkpoint.response.status,200,'host checkpoint must pass the actual database rules');
-assert.deepEqual(checkpoint.value,{steps:{[pack.state.phaseId]:pack.secret}},
- 'Firebase must store the checkpoint exactly and omit the null card path');
+assert.deepEqual(checkpoint.value,privatePayload,'Firebase must acknowledge the exact multi-path checkpoint update payload');
+const storedCheckpoint=(await request(`rooms/${roomCode}/extraPrivate/${pack.state.roundId}`,{uid:ids[0]})).value;
+assert.deepEqual(storedCheckpoint,{steps:{[pack.state.phaseId]:pack.secret}},
+ 'Firebase must store the checkpoint and omit the null card path');
 
 await transaction(`rooms/${roomCode}/public`,ids[0],current=>applyPack(current,pack,current.state));
 const live=(await request(`rooms/${roomCode}/public`,{uid:ids[0]})).value;
