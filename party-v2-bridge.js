@@ -5,6 +5,21 @@ export function createV2Controller({r,get,set,update,runTransaction,onValue,getR
  const hostOnly=()=>{const room=getRoom();if(!room||room.info.host!==getUid())throw Error('Action réservée à l’hôte.');return room};
  const same=(a,b)=>a&&b&&a.phase===b.phase&&a.phaseId===b.phaseId&&a.mode===b.mode;
  const roster=room=>Object.keys(room.players||{}).sort((a,b)=>(room.players[a].joined||0)-(room.players[b].joined||0)||a.localeCompare(b));
+ const retryable=error=>{
+  const code=String(error?.code||'').toLowerCase();
+  return ['network_error','disconnected','unavailable','timeout','etimedout'].some(v=>code.includes(v))
+   ||/network|timed out|temporarily unavailable|disconnected/i.test(String(error?.message||''));
+ };
+ async function retry(work){
+  for(let attempt=0;;attempt++){
+   try{return await work()}
+   catch(error){
+    if(attempt>=2||!isOnline()||!retryable(error))throw error;
+    await new Promise(resolve=>setTimeout(resolve,150*(attempt+1)));
+   }
+  }
+ }
+ const read=path=>retry(()=>get(r(path)));
  const secretPath=s=>'extraPrivate/'+s.roundId+'/steps/'+s.phaseId;
  const ownCardsPath=s=>'extraPrivate/'+s.roundId+'/cards/'+s.phaseId+'/'+getUid();
  // Écrire d'abord au chemin privé propre au NOUVEL identifiant de phase.
@@ -12,21 +27,35 @@ export function createV2Controller({r,get,set,update,runTransaction,onValue,getR
  async function publish(pack,expected,initialOrder){
   const s=pack.state;
   if(!isOnline())throw Error('Connexion indisponible.');
-  await update(r('extraPrivate/'+s.roundId),{
+  await retry(()=>update(r('extraPrivate/'+s.roundId),{
     ['steps/'+s.phaseId]:pack.secret,
     ['cards/'+s.phaseId]:Object.keys(pack.cards||{}).length?pack.cards:null
-  });
-  const result=await runTransaction(r('public'),room=>{
+  }));
+  const result=await retry(()=>runTransaction(r('public'),room=>{
    if(!room||room.info.host!==getUid()||!same(room.state,expected))return;
    if(initialOrder&&JSON.stringify(roster(room))!==JSON.stringify(initialOrder))return;
    return applyPack(room,pack,expected);
-  },{applyLocally:false});
-  return result.committed;
+  },{applyLocally:false}));
+  if(result.committed)return true;
+  const current=result.snapshot?.val();
+  if(current?.state?.roundId===s.roundId&&current.state.phaseId===s.phaseId)return true;
+  throw Error('Publication refusée : la phase '+expected.phaseId+' a changé avant l’enregistrement des résultats.');
  }
  async function secret(s){
-  const value=(await get(r(secretPath(s)))).val();
+  const value=(await read(secretPath(s))).val();
   if(!value)throw Error('Checkpoint privé introuvable. Vérifie les nouvelles règles Firebase.');
   return value;
+ }
+ async function advanceIfReady(s,requireReady=false){
+  const extra=await secret(s),inputs=(await read('extraInputs/'+s.phaseId)).val()||{};
+  const n=confirmed(s,inputs,extra),expected=Object.keys(s.expected||{}).length;
+  if(n<expected&&now()<s.deadline){
+   if(n!==(s.progress||0))await retry(()=>runTransaction(r('public'),v=>v&&same(v.state,s)&&v.info.host===getUid()
+    ?{...v,state:{...v.state,progress:n}}:undefined,{applyLocally:false}));
+   if(requireReady)throw Error('Les résultats ne sont pas prêts : les joueurs n’ont pas tous confirmé et le délai n’est pas écoulé.');
+   return false;
+  }
+  return publish(advance(s,inputs,extra,now()),s);
  }
  async function guarded(work){
   if(running)return false;running=true;
@@ -55,15 +84,14 @@ export function createV2Controller({r,get,set,update,runTransaction,onValue,getR
    if(running||!isOnline())return false;
    const room=getRoom();
    if(!room||room.info.host!==getUid()||!isV2(room.state.mode)||room.state.phase!=='extra')return false;
+   return guarded(()=>advanceIfReady(room.state));
+  },
+  async reveal(){
    return guarded(async()=>{
-    const s=room.state,extra=await secret(s),inputs=(await get(r('extraInputs/'+s.phaseId))).val()||{};
-    const n=confirmed(s,inputs,extra),expected=Object.keys(s.expected||{}).length;
-    if(n>=expected||now()>=s.deadline+1200){
-     const pack=advance(s,inputs,extra,now());
-     return publish(pack,s);
-    }
-    if(n!==(s.progress||0))await runTransaction(r('public'),v=>v&&same(v.state,s)&&v.info.host===getUid()?{...v,state:{...v.state,progress:n}}:undefined,{applyLocally:false});
-    return false;
+    const room=hostOnly(),s=room.state;
+    if(!isV2(s.mode)||s.phase!=='extra')return false;
+    if(!isOnline())throw Error('Connexion indisponible.');
+    return advanceIfReady(s,true);
    });
   },
   async next(){
@@ -87,7 +115,15 @@ export function createV2Controller({r,get,set,update,runTransaction,onValue,getR
    const rankMoves=s.kind==='rank'?{[uid]:Object.fromEntries(values(card?.placements).map((v,i)=>[i,v]))}:{};
    const rankOwners=card?.ownBoard?{[card.ownBoard]:uid}:{};
    if(!validInput(s,uid,input,{rankMoves,rankOwners}))throw Error('Réponse invalide ou incomplète.');
-   await set(r('extraInputs/'+s.phaseId+'/'+uid),input);
+   const path='extraInputs/'+s.phaseId+'/'+uid;
+   try{await retry(()=>set(r(path),input))}
+   catch(error){
+    try{
+     const stored=(await read(path)).val();
+     if(stored&&JSON.stringify(stored)===JSON.stringify(input))return input;
+    }catch{}
+    throw error;
+   }
    return input;
   },
   watchOwn(s,onInput,onCard){

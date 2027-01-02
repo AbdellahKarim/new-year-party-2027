@@ -28,7 +28,7 @@ const makeRoomCode=()=>Array.from(crypto.getRandomValues(new Uint8Array(8)),n=>'
 let uid='',code='',room=null,info=null,requests={},presence={},ownVote=null,ownConstraint=null;
 let online=false,offset=0,unsubs=[],phaseUnsubs=[],phaseKey='',busy=false,hostBusy=false,pending=false,toastId,watching=false,requestSent=false;
 let draft={choice:'',guess:'',constraint:''},lobbyMode='majority',lobbyTotal=10,lobbyTheme='Tous';
-let v2Input=null,v2Card=null,v2Draft=blankDraft(),v2Consents={},v2OwnOff=()=>{},v2Level='fun';
+let v2Input=null,v2InputPending=false,v2Card=null,v2Draft=blankDraft(),v2Consents={},v2OwnOff=()=>{},v2Level='fun';
 const entryForm={name:storage.get('partyName')||'',avatar:storage.get('partyAvatar')||AVATARS[0],capacity:9,code:cleanCode(new URLSearchParams(location.search).get('room'))};
 const now=()=>Date.now()+offset;
 const base=()=>`rooms/${code}`;
@@ -83,15 +83,20 @@ function observePhase(){
   v2OwnOff();v2OwnOff=()=>{};
   phaseUnsubs.forEach(unsubscribe=>unsubscribe());phaseUnsubs=[];phaseKey=key;resetDraft();
   v2Input=null;v2Card=null;v2Draft=blankDraft();
+  v2InputPending=false;
   if(!key)return;
   if(isV2(state.mode)&&state.phase==='extra'){
     const phaseId=state.phaseId;
     v2OwnOff=v2.watchOwn(state,
-      value=>{if(room?.state.phaseId===phaseId){v2Input=value;render()}},
+      value=>{if(room?.state.phaseId===phaseId&&!v2InputPending){v2Input=value;render()}},
       value=>{if(room?.state.phaseId===phaseId){v2Card=value;render()}});
+    if(isHost())phaseUnsubs.push(onValue(r('extraInputs/'+phaseId),()=>hostTick(),reportError));
     return;
   }
-  if(state.phase==='vote')watch(r(`votes/${key}/${uid}`),vote=>{ownVote=vote;render()},phaseUnsubs);
+  if(state.phase==='vote'){
+    watch(r(`votes/${key}/${uid}`),vote=>{ownVote=vote;render()},phaseUnsubs);
+    if(isHost())phaseUnsubs.push(onValue(r(`votes/${key}`),()=>hostTick(),reportError));
+  }
   if(state.phase==='constraint'&&state.author===uid)
     watch(r(`constraints/${key}/${uid}`),value=>{ownConstraint=value;render()},phaseUnsubs);
 }
@@ -202,6 +207,17 @@ async function inPhase(state,update){
   return mutate(current=>current.state.phase===state.phase&&current.state.phaseId===state.phaseId
     ?update(current):undefined);
 }
+async function finishVoteIfReady(state,requireReady=false){
+  const snapshot=await get(r(`votes/${state.phaseId}`)),votes=snapshot.val()||{};
+  const eligible=[...new Set(Object.keys(state.eligible||{}))];
+  const confirmed=eligible.filter(id=>votes[id]).length;
+  if(confirmed===eligible.length||now()>=state.deadline)
+    return inPhase(state,current=>voteResult(current,votes));
+  if(confirmed!==state.progress)
+    await inPhase(state,current=>({...current,state:{...current.state,progress:confirmed}}));
+  if(requireReady)throw Error('Les résultats ne sont pas prêts : les joueurs n’ont pas tous voté et le délai n’est pas écoulé.');
+  return false;
+}
 async function admit(){
   if(!isHost()||room.state.phase!=='lobby')return;
   const waiting=Object.entries(requests).sort((a,b)=>(a[1].joined||0)-(b[1].joined||0));
@@ -230,21 +246,19 @@ async function hostTick(){
     if(state.phase==='lobby'){await admit();return}
     if(isV2(state.mode)){await v2.tick();return}
     if(state.phase==='vote'){
-      const snapshot=await get(r(`votes/${state.phaseId}`)),votes=snapshot.val()||{};
-      const confirmed=Object.keys(state.eligible||{}).filter(id=>votes[id]).length;
-      if(confirmed===Object.keys(state.eligible||{}).length||now()>=state.deadline+1200)
-        await inPhase(state,current=>voteResult(current,votes));
-      else if(confirmed!==state.progress)
-        await inPhase(state,current=>({...current,state:{...current.state,progress:confirmed}}));
+      await finishVoteIfReady(state);
     }else if(state.phase==='constraint'){
       const snapshot=await get(r(`constraints/${state.phaseId}/${state.author}`)),value=snapshot.val();
       if(value?.text)
         await inPhase(state,current=>({...current,state:addConstraint(current.state,value.text,now())}));
-      else if(now()>=state.deadline+1200)
+      else if(now()>=state.deadline)
         await inPhase(state,current=>({...current,state:{...current.state,phase:'result',deadline:0,
           result:{next:'constraint',message:'Temps écoulé : au joueur suivant.',noVote:true}}}));
     }
-  }catch(error){console.error('Synchronisation hôte',error);say('Synchronisation temporairement indisponible.')}
+  }catch(error){
+    console.error('Échec de synchronisation hôte', {mode:room?.state?.mode,phase:room?.state?.phase,phaseId:room?.state?.phaseId,error});
+    say(`Synchronisation impossible : ${error?.message||'erreur Firebase inconnue'}`);
+  }
   finally{hostBusy=false}
 }
 async function start(){
@@ -383,6 +397,8 @@ function gameHTML(){
     }
     const eligibleCount=phaseIds().length;
     body+=`<div style="margin-top:18px" class="row"><small>Votes confirmés</small><small>${state.progress||0} / ${eligibleCount}</small></div><div class="progress"><div style="width:${(state.progress||0)/Math.max(eligibleCount,1)*100}%"></div></div>`;
+    if(isHost()&&((state.progress||0)>=eligibleCount||expired))
+      body+=actionHTML('Révéler les résultats','reveal','full',busy||!online);
   }else if(state.phase==='constraint'){
     body+=cardQuestion(state,false)+`<h2 style="margin-top:18px">Au tour de ${esc(playerName(state.author))}</h2>`;
     if(state.author===uid&&!ownConstraint&&now()<state.deadline)
@@ -474,11 +490,15 @@ el.addEventListener('click',async event=>{
       const action=button.dataset.v2;
       if(action==='submit'||action==='skip'){
         const phase=room.state.phaseId;
+        v2InputPending=true;
         const input=await v2.submit(buildInput(room.state,v2Draft,action==='skip'),v2Card);
+        v2InputPending=false;
         if(room?.state.phaseId===phase)v2Input=input;
+      }else if(action==='reveal'){
+        await v2.reveal();
       }else if(action==='next')await v2.next();
       else if(action==='cancel'&&confirm('Annuler la manche sans nouveau point ?'))await v2.cancel();
-    }catch(error){reportError(error)}
+    }catch(error){v2InputPending=false;reportError(error)}
     finally{busy=false;render();hostTick()}
     return;
   }
@@ -499,6 +519,7 @@ el.addEventListener('click',async event=>{
     else if(action==='cancel')await cancelRound();
     else if(action==='vote')await submitVote();
     else if(action==='constraint')await submitConstraint();
+    else if(action==='reveal')await finishVoteIfReady(room.state,true);
     else if(action==='leave'){
       if(isHost()&&room?.state.phase!=='finished'&&!pending&&!confirm('Si l’hôte part, la partie sera en pause jusqu’à son retour sur ce même appareil. Continuer ?'))return;
       leaveLocal();

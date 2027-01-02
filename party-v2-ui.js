@@ -93,6 +93,7 @@ export function renderV2({room,uid,state:s=room.state,card=null,ownInput=null,dr
  else b+='<p class="notice">En attente des autres joueurs…</p>';
  const total=Object.keys(s.expected||{}).length;
  b+='<div class="row"><small>Confirmations</small><small>'+(s.progress||0)+' / '+total+'</small></div><div class="progress"><div style="width:'+Math.min(100,(s.progress||0)*100/Math.max(1,total))+'%"></div></div>';
+ if(isHost&&((s.progress||0)>=total||expired))b+=button('Révéler les résultats','reveal','full',busy||!online);
  if(isHost)b+=button('Annuler la manche','cancel','ghost full');
  return b+'</div>';
 }
