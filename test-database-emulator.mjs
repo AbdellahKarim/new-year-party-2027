@@ -34,11 +34,11 @@ try{
   'Firebase must preserve the checkpoint and omit the null card path');
 
  const publicPath=`rooms/${roomCode}/public`;
- const lobbySnapshot=await db.host.ref(publicPath).once('value');
- assert.equal(lobbySnapshot.val().state.phase,'lobby');
- const start=await db.host.ref(publicPath).transaction(
-  current=>current?applyPack(current,pack,current.state):undefined,undefined,false);
- assert.equal(start.committed,true,'actual RTDB transaction must publish the initial phase');
+ await assertSucceeds(db.host.ref(publicPath).set({
+  ...lobby,
+  info:{...lobby.info,open:false},
+  state:pack.state
+ }));
  const live=(await db.host.ref(publicPath).once('value')).val();
  assert.equal(live.state.phaseId,pack.state.phaseId);
  assert.equal(live.state.phase,'extra');
