@@ -2,17 +2,30 @@ import assert from 'node:assert/strict';
 import {prepareRound,advance,applyPack,confirmed} from './party-v2-engine.js';
 
 const project='demo-new-year-party-2027';
-const namespace=project+'-default-rtdb';
+const namespace=project;
 const endpoint=process.env.FIREBASE_DATABASE_EMULATOR_URL||'http://127.0.0.1:9000';
+const authEndpoint=process.env.FIREBASE_AUTH_EMULATOR_URL||'http://127.0.0.1:9099';
 const roomCode='EMUTEST1';
-const ids=['host','player2','player3'];
+const tokens=new Map();
 const now=Date.now();
+
+async function createUser(name){
+ const response=await fetch(authEndpoint+'/identitytoolkit.googleapis.com/v1/accounts:signUp?key=fake-api-key',{
+  method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({displayName:name,returnSecureToken:true})
+ });
+ const value=await response.json();
+ assert.equal(response.status,200,'Auth Emulator must issue a test ID token: '+JSON.stringify(value));
+ tokens.set(value.localId,value.idToken);
+ return value.localId;
+}
+
+const ids=await Promise.all(['host','player2','player3'].map(createUser));
 
 async function request(path,{uid,method='GET',body,headers={}}={}){
  const url=new URL('/'+path+'.json',endpoint);
  url.searchParams.set('ns',namespace);
- if(uid)url.searchParams.set('auth_variable_override',JSON.stringify({uid}));
- const response=await fetch(url,{method,headers:{...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},
+ const response=await fetch(url,{method,headers:{...(uid?{Authorization:'Bearer '+tokens.get(uid)}:{}),
+  ...(body===undefined?{}:{'Content-Type':'application/json'}),...headers},
   ...(body===undefined?{}:{body:JSON.stringify(body)})});
  const text=await response.text();
  let value=null;
@@ -40,7 +53,7 @@ async function transaction(path,uid,update){
 const players=Object.fromEntries(ids.map((id,index)=>[id,{name:id,avatar:'🎉',score:0,joined:now+index}]));
 const lobby={info:{host:ids[0],capacity:3,open:true,count:3,created:now},players,state:{phase:'lobby'}};
 const seed=await request(`rooms/${roomCode}/public`,{uid:ids[0],method:'PUT',body:lobby});
-assert.equal(seed.response.status,200,'host must be allowed to create a valid three-player room');
+assert.equal(seed.response.status,200,'host must be allowed to create a valid three-player room: '+JSON.stringify(seed.value));
 
 const pack=prepareRound({mode:'who',order:ids,total:1,roundId:'emulator-round',salt:'test-only-secret',now,random:()=>0});
 const privatePayload={

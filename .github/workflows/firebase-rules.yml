@@ -23,4 +23,4 @@ jobs:
           node test-engine.mjs
           node test-party-v2.mjs
       - name: Test Firebase rules in the Realtime Database Emulator
-        run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-new-year-party-2027 --only database "node test-database-emulator.mjs"
+        run: npx --yes firebase-tools@16.0.1 emulators:exec --project demo-new-year-party-2027 --only database,auth "node test-database-emulator.mjs"
