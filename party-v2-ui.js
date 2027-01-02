@@ -1,6 +1,6 @@
 // HTML accessible et responsive. Utilise les classes .panel/.grid/.stack de la V1.
-import {MODES} from './party-v2-content.js';
-import {values,MAX_PRICE} from './party-v2-engine.js';
+import {MODES} from './party-v2-content.js?v=20270102.1';
+import {values,MAX_PRICE} from './party-v2-engine.js?v=20270102.1';
 export const blankDraft=()=>({choice:'',guess:'',text:'',number:''});
 export const escapeHTML=x=>String(x??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const E=escapeHTML;
@@ -51,7 +51,26 @@ function resultHTML(room,s,uid){
  if(s.awards?.[uid])b+='<div class="notice">🎉 +1 point pour toi !</div>';
  return b;
 }
-export function renderV2({room,uid,state:s=room.state,card=null,ownInput=null,draft=blankDraft(),now=Date.now(),online=true,busy=false,isHost=room.info.host===uid}){
+function hostDiagnostic(room,diagnostic){
+ if(!diagnostic)return '';
+ const status=diagnostic.status;
+ let html='<section class="v2-diagnostic" aria-label="Diagnostic Firebase hôte"><h3>Diagnostic hôte · Firebase</h3>';
+ if(status){
+  html+='<p>Confirmations valides : <b>'+status.confirmed+' / '+status.expected+'</b></p>';
+  if(status.missing.length)
+   html+='<p>En attente de : '+status.missing.map(id=>E(room.players?.[id]?.name||id)).join(', ')+'</p>';
+  else html+='<p>Tous les joueurs attendus ont confirmé.</p>';
+ }
+ if(diagnostic.error){
+  const error=diagnostic.error;
+  html+='<div class="v2-diagnostic-error"><b>Erreur : '+E(error.code)+'</b>'+
+   '<div>Fonction : <code>'+E(error.operation)+'</code></div>'+
+   '<div>Chemin refusé : <code>'+E(error.path)+'</code></div>'+
+   '<div>'+E(error.message)+'</div></div>';
+ }
+ return html+'</section>';
+}
+export function renderV2({room,uid,state:s=room.state,card=null,ownInput=null,draft=blankDraft(),now=Date.now(),online=true,busy=false,isHost=room.info.host===uid,diagnostic=null}){
  const mode=MODES[s.mode];if(!mode)return '';
  let b='<div class="panel v2-game"><div class="row"><div><div class="label">'+mode.emoji+' '+E(mode.label)+'</div><div class="muted">Manche '+s.round+' / '+s.total+'</div></div>'+(s.deadline?'<div class="timer" id="timer">--:--</div>':'')+'</div>';
  if(s.phase==='extraResult'){
@@ -93,6 +112,7 @@ export function renderV2({room,uid,state:s=room.state,card=null,ownInput=null,dr
  else b+='<p class="notice">En attente des autres joueurs…</p>';
  const total=Object.keys(s.expected||{}).length;
  b+='<div class="row"><small>Confirmations</small><small>'+(s.progress||0)+' / '+total+'</small></div><div class="progress"><div style="width:'+Math.min(100,(s.progress||0)*100/Math.max(1,total))+'%"></div></div>';
+ if(isHost)b+=hostDiagnostic(room,diagnostic);
  if(isHost&&((s.progress||0)>=total||expired))b+=button('Révéler les résultats','reveal','full',busy||!online);
  if(isHost)b+=button('Annuler la manche','cancel','ghost full');
  return b+'</div>';

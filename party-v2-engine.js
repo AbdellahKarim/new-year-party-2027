@@ -1,5 +1,5 @@
 // Moteur pur, indépendant de Firebase et du DOM.
-import {MODES,getBank} from './party-v2-content.js';
+import {MODES,getBank} from './party-v2-content.js?v=20270102.1';
 export const V2_MODES=Object.keys(MODES);
 export const isV2=mode=>V2_MODES.includes(mode);
 export const MAX_PRICE=1_000_000_000;
