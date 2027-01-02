@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {prepareRound,advance,applyPack,confirmed} from './party-v2-engine.js';
 
 const project='demo-new-year-party-2027';
-const namespace=project+'-default-rtdb';
+const namespace=project;
 const endpoint=process.env.FIREBASE_DATABASE_EMULATOR_URL||'http://127.0.0.1:9000';
 const authEndpoint=process.env.FIREBASE_AUTH_EMULATOR_URL||'http://127.0.0.1:9099';
 const roomCode='EMUTEST1';
@@ -35,7 +35,9 @@ async function request(path,{uid,method='GET',body,headers={}}={}){
 }
 
 const loadedRules=await request('.settings/rules',{headers:{Authorization:'Bearer owner'}});
-console.log('Emulator rules endpoint:',loadedRules.response.status,JSON.stringify(loadedRules.value).slice(0,1000));
+assert.equal(loadedRules.response.status,200,'the emulator must expose the loaded rules for the test namespace');
+assert.ok(loadedRules.value?.rules?.rooms?.$room?.extraInputs?.$phase?.$uid?.['.write']?.includes('auth.uid == $uid'),
+ 'the emulator must enforce the repository rules for the test namespace');
 
 async function transaction(path,uid,update){
  for(let attempt=0;attempt<5;attempt++){

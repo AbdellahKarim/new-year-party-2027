@@ -1,7 +1,14 @@
 {
-  "database": {
-    "rules": "database.rules.json"
-  },
+  "database": [
+    {
+      "instance": "demo-new-year-party-2027",
+      "rules": "database.rules.json"
+    },
+    {
+      "instance": "demo-new-year-party-2027-default-rtdb",
+      "rules": "database.rules.json"
+    }
+  ],
   "emulators": {
     "auth": {
       "host": "127.0.0.1",
